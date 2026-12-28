@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/client"
 import { useAuthModal } from "@/stores/auth-modal"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import type { User } from "@supabase/supabase-js"
 
@@ -18,10 +18,15 @@ const emptySubscribe = () => () => {}
 const NAV_LINKS = [
   { href: "/", label: "INICIO" },
   { href: "/somos", label: "SOMOS" },
+  { href: "/table-top", label: "TABLE TOP" },
+  { href: "/vending", label: "VENDING" },
   { href: "/recetas", label: "RECETAS" },
   { href: "/products", label: "TIENDA" },
   { href: "/contacto", label: "CONTACTO" },
 ]
+
+// Persist indicator position across StoreLayout remounts during client navigation
+let lastIndicatorRect: { left: number; width: number } | null = null
 
 export default function Header() {
   const [user, setUser] = useState<User | null>(null)
@@ -63,10 +68,102 @@ export default function Header() {
 
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/"); router.refresh() }
 
-  const isActive = (href: string) => href === "/" ? pathname === "/" : pathname.startsWith(href)
+  const [hoveredHref, setHoveredHref] = useState<string | null>(null)
+  const navRef = useRef<HTMLElement | null>(null)
+  const linkRefs = useRef<Record<string, HTMLAnchorElement | null>>({})
+  const indicatorRef = useRef<HTMLSpanElement | null>(null)
+
+  const isActive = useCallback(
+    (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href)),
+    [pathname]
+  )
+
+  const activeHref = useMemo(
+    () => NAV_LINKS.find((l) => isActive(l.href))?.href ?? null,
+    [isActive]
+  )
+
+  const moveIndicatorTo = useCallback((href: string | null, immediate = false) => {
+    const indicator = indicatorRef.current
+    const nav = navRef.current
+    if (!indicator || !nav) return
+
+    const el = href ? linkRefs.current[href] : null
+    if (!el) {
+      indicator.style.opacity = "0"
+      return
+    }
+
+    const navRect = nav.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    const left = elRect.left - navRect.left
+    const width = elRect.width
+
+    if (immediate) {
+      indicator.style.transition = "none"
+    } else {
+      indicator.style.transition =
+        "transform 420ms cubic-bezier(0.22, 1.25, 0.36, 1), width 380ms cubic-bezier(0.22, 1.25, 0.36, 1), opacity 220ms ease"
+    }
+
+    indicator.style.transform = `translate3d(${left}px, 0, 0)`
+    indicator.style.width = `${width}px`
+    indicator.style.opacity = "1"
+    lastIndicatorRect = { left, width }
+  }, [])
+
+  useLayoutEffect(() => {
+    const indicator = indicatorRef.current
+    const nav = navRef.current
+    if (!indicator || !nav) return
+
+    // If we just navigated from another route, start from previous position then magnetically glide
+    if (lastIndicatorRect) {
+      indicator.style.transition = "none"
+      indicator.style.transform = `translate3d(${lastIndicatorRect.left}px, 0, 0)`
+      indicator.style.width = `${lastIndicatorRect.width}px`
+      indicator.style.opacity = "1"
+
+      const raf = requestAnimationFrame(() => {
+        moveIndicatorTo(activeHref, false)
+      })
+      return () => cancelAnimationFrame(raf)
+    }
+
+    moveIndicatorTo(activeHref, true)
+  }, [activeHref, moveIndicatorTo])
+
+  const activeHrefRef = useRef<string | null>(activeHref)
+  useEffect(() => {
+    activeHrefRef.current = activeHref
+  }, [activeHref])
+
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+
+    const ro = new ResizeObserver(() => {
+      moveIndicatorTo(activeHrefRef.current, true)
+    })
+    ro.observe(nav)
+
+    const onResize = () => moveIndicatorTo(activeHrefRef.current, true)
+    window.addEventListener("resize", onResize)
+
+    return () => {
+      ro.disconnect()
+      window.removeEventListener("resize", onResize)
+    }
+  }, [moveIndicatorTo])
+
+  useEffect(() => {
+    if (loading) return
+    const raf = requestAnimationFrame(() => moveIndicatorTo(activeHrefRef.current, true))
+    return () => cancelAnimationFrame(raf)
+  }, [loading, user, moveIndicatorTo])
 
   return (
-    <header className={`fixed inset-x-0 top-0 z-50 bg-gray-500/40 bg-[linear-gradient(120deg,rgba(200,16,46,0.28),rgba(200,16,46,0.07)_38%,rgba(107,114,128,0.32))] backdrop-blur-md supports-[backdrop-filter]:bg-gray-500/30 ${menuOpen ? "z-[60]" : ""}`}>
+    <header className={`fixed inset-x-0 top-0 z-50 bg-gray-500/40 bg-[linear-gradient(120deg,rgba(200,16,46,0.28),rgba(200,16,46,0.07)_38%,rgba(107,114,128,0.32))] backdrop-blur-md transition-colors duration-300 supports-[backdrop-filter]:bg-gray-500/30 ${menuOpen ? "z-[60]" : ""}`}>
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:px-6 lg:h-16 lg:gap-8 lg:px-8">
         <Link href="/" className="flex-shrink-0 hover:opacity-90 transition-opacity">
           <Image
@@ -77,23 +174,44 @@ export default function Header() {
           />
         </Link>
 
-        <nav className="hidden flex-1 items-center justify-center gap-6 lg:flex xl:gap-9">
-          {NAV_LINKS.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className={`text-[13px] font-semibold tracking-wide text-white transition-opacity hover:opacity-75 ${
-                isActive(link.href) ? "underline underline-offset-8 decoration-2" : ""
-              }`}
-            >
-              {link.label}
-            </Link>
-          ))}
+        <nav
+          ref={navRef}
+          onMouseLeave={() => setHoveredHref(null)}
+          className="relative hidden flex-1 items-center justify-center gap-4 lg:flex xl:gap-7"
+        >
+          {NAV_LINKS.map((link) => {
+            const active = isActive(link.href)
+            const hovered = hoveredHref === link.href
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                ref={(el) => {
+                  linkRefs.current[link.href] = el
+                }}
+                onMouseEnter={() => setHoveredHref(link.href)}
+                onClick={() => moveIndicatorTo(link.href, false)}
+                className={`relative shrink-0 whitespace-nowrap py-2 text-[13px] tracking-wide text-white transition-opacity duration-200 ease-out before:invisible before:block before:h-0 before:overflow-hidden before:font-bold before:content-[attr(data-label)] ${
+                  active ? "font-bold opacity-100" : hovered ? "font-bold opacity-100" : "font-medium opacity-85"
+                }`}
+                data-label={link.label}
+              >
+                {link.label}
+              </Link>
+            )
+          })}
+
+          {/* Línea magnética inferior */}
+          <span
+            ref={indicatorRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.65)] opacity-0 will-change-transform"
+          />
 
           <Link
             href="/search"
             aria-label="Buscar"
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />

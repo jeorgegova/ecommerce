@@ -5,7 +5,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
 import TableTopImg from "@/assets/tableTop.jpg"
-import VendingImg from "@/assets/vending.jpg"
+import VendingImg from "@/assets/EmpresaVending.jpg"
 import CafeImg from "@/assets/cafeAmelatte.jpg"
 
 interface ShowcaseItem {

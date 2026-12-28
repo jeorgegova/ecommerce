@@ -8,6 +8,8 @@ import { useStoreSettings } from "@/lib/hooks/useStoreSettings"
 const navLinks = [
   { href: "/", label: "Inicio" },
   { href: "/somos", label: "Somos" },
+  { href: "/table-top", label: "Table Top" },
+  { href: "/vending", label: "Vending" },
   { href: "/recetas", label: "Recetas" },
   { href: "/products", label: "Tienda" },
   { href: "/contacto", label: "Contacto" },
